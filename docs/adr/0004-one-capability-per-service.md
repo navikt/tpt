@@ -7,6 +7,10 @@
 > **Capability note (2026-11-20):** [ADR-0008](0008-backend-owned-team-notifications.md) widens the
 > backend's capability to present data to Teams as notifications as well, and adds
 > `appsec-notifiers` to the map.
+>
+> **Amendment (2026-11-30):** The capability boundaries remain unchanged. The previous rule that
+> specialised services must not call each other is replaced by the collaboration rule below:
+> services may delegate to another service's capability through an explicit API contract.
 
 Each TPT service owns exactly one named capability. New functionality belongs in an existing service
 only if it falls squarely within that service's capability; otherwise it goes in a new service.
@@ -43,8 +47,16 @@ tomorrow; that is not two concerns, because the capability (collect and publish 
 the same. A new integration is just the collector growing, not a reason to split.
 
 **The backend is the permanent aggregation hub.** It fans out to specialised services, composes
-their data, and hands results to the frontend. Specialised services do not call each other; they
-respond to the backend over HTTP. New services plug into the backend's fan-out, not into each other.
+their data, and hands results to the frontend. It owns persistence of TPT's aggregated data; the
+data collector fetches data and delivers it to the backend without owning that storage.
+
+**Capability ownership does not prohibit service-to-service calls.** Services may call each other
+through explicit API contracts when delegating work to the service that owns that capability.
+For example, the data collector calls Whodis to resolve ownership rather than duplicating its
+GitHub, Nais, and Teamkatalogen ownership logic. The backend delegates notification rendering and
+delivery to `appsec-notifiers` under the planned ADR-0008 contract, while retaining the decision
+about what warrants a notification. Services must not duplicate another service's capability or
+access its internal storage. These calls do not move aggregation or persistence out of the backend.
 
 **Placement rule for new work:** name the capability of what you're building in one sentence. If
 that sentence matches an existing service's capability, it belongs there. If it introduces an "and",
@@ -66,6 +78,8 @@ or if no existing service's capability covers it, it belongs in a new service.
   ADR-0003 provides the tie-breaker for that specific boundary.
 - More services mean more operational overhead (deployment, auth, observability). The rule says
   *where* to put something, not *when* to build a new service — that is still a team judgment.
+- Direct service dependencies introduce failure propagation and contract coordination; callers
+  must handle dependency failures explicitly rather than assuming a lookup always succeeds.
 
 ## Related
 

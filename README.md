@@ -39,8 +39,12 @@ and presents a risk-scored, actionable view per team.
 | [navikt/tpt-backend](https://github.com/navikt/tpt-backend) | Ktor API — vulnerability data, risk scoring, auth, and HTTP callbacks |
 | [navikt/tpt-frontend](https://github.com/navikt/tpt-frontend) | Next.js frontend — vulnerability dashboard |
 | [navikt/tpt-data-collector](https://github.com/navikt/tpt-data-collector) | Data collector — GitHub webhooks, Cartography/Neo4j, and callbacks to the backend |
+| [navikt/whodis](https://github.com/navikt/whodis) | Ownership resolution (team appsec) — used by the data collector to find repositories for Teams and owning Teams for repositories |
 | [navikt/tpt-graph](https://github.com/navikt/tpt-graph) | Graph service (team appsec) — reads the Cartography/Neo4j graph over Bolt and serves a read-only attack-path web UI. Candidate graph datasource for TPT (research in progress). |
 | [navikt/tpt](https://github.com/navikt/tpt) | **This repo** — test rig, shared knowledge & coordination hub (docs, ADRs, schemas, test data) |
+
+Whodis is part of the production stack but is not currently included in the local Docker Compose
+rig. See [CONTEXT.md](CONTEXT.md#whodis-ownership-resolution) for its integration and capability boundary.
 
 ## What lives here
 

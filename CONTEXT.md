@@ -50,7 +50,7 @@ review in ADR-0007.
 | **GCVE** | External CVE enrichment service (`db.gcve.eu`) providing KEV, EPSS, SSVC, and CVSS data. |
 | **Workload** | A Nais application or Nais job. The unit of deployment. Never called "service" or "app" when referring to a Nais entity. |
 | **Team** | A Nais team. The unit of ownership for Workloads. |
-| **Repository identity** | An owner-qualified GitHub name (`owner/name`), preserved through collection, ownership lookups, checks, callbacks, and backend storage. A bare repository name is a legacy backend compatibility input, normalized to `navikt/name`, not the collector's current identity format. |
+| **Repository identity** | An owner-qualified GitHub name (`owner/name`), the intended identity across collection, ownership lookups, checks, callbacks, and backend storage. Legacy bare names still occur in the collector's webhook path and are normalized to `navikt/name` by the backend. |
 | **Finding** | Used in the compliance and golden-path contexts. Means a compliance gap or best-practice deviation. Not a synonym for Vulnerability. |
 | **Action** | A required remediation step in the compliance context. |
 | **Security Status** | A backend-computed per-Team compliance view of exposure, trend, and maintenance, with an escalation level and monthly history. Measured against etterlevelse requirement K267.3 (SLA deadlines by severity, deployment age); does not use the Risk Score. Not proof of complete regulatory compliance. |
@@ -60,6 +60,7 @@ review in ADR-0007.
 | **Resolved role** | The role the backend returns with the user context (`DEVELOPER`, `TEAM_MEMBER`, `LEADER`, `NONE`, or `ADMIN`), recording which resolution step found the user's Teams. See "User context" in Architectural intent. |
 | **View role** | The role the user picks in the frontend. It only selects layout, tab visibility, and level of detail; it never changes which Teams' data is returned. Admin access is separate from the selected view role and does not override role-based tab visibility. Users wanting more detail switch to a technical view role rather than non-technical views gaining more text. |
 | **Data collector** | The `tpt-data-collector` service. The home for **new data sources and data types that are not vulnerability enrichment** (ADR-0003). On request from the backend (over HTTP, answered with 202) it collects data — e.g. GitHub vulnerability alerts via GraphQL, Cartography/Neo4j checks — and sends it back to the backend as **callbacks** (ADR-0005). Never called "collector service" or "tpt-data-collector" in domain language — just "the data collector". |
+| **Whodis** | The ownership-resolution service: it resolves responsible Teams and related ownership information for repositories and Workloads. It owns ownership lookups, not findings collection, user context, or notification delivery. |
 | **Cartography** | CNCF tool that models cloud, GitHub, Kubernetes, and Nais resources as a graph and populates Neo4j. It is the writer to the graph, not a TPT service. |
 | **Graph** | The Cartography-populated Neo4j graph of infrastructure, ownership, and dependency relationships. Today it is read over direct Bolt by appsec's own tools; it is not yet a datasource for the backend or frontend. |
 | **tpt-graph** | An appsec-owned service that reads the Graph over Bolt and serves a read-only attack-path web UI plus a small JSON API for its own frontend. The intent to make it a general graph-access layer for the rest of TPT is research, not current state — see "Architectural intent". |
@@ -97,6 +98,7 @@ Each service owns exactly one named capability — see ADR-0004.
 | `tpt-backend` | tpt | Aggregate vulnerability and findings data, risk-score it, resolve user context, and present it to Teams, in the frontend or as notifications (ADR-0008). Permanent aggregation hub. |
 | `tpt-frontend` | tpt | Next.js UI — dashboard, per-team views, compliance tab, golden-path tab |
 | `tpt-data-collector` | tpt | Collect findings data from external sources (GitHub, platform, …) on request from the backend and send it back to the backend as callbacks. The concern is *findings collection*, not any specific integration. |
+| `whodis` | appsec | Resolve ownership using GitHub, Nais Console, and Teamkatalogen. Currently used by the data collector for Team-to-repository and repository-to-Team lookups. |
 | `tpt-graph` | appsec | Hosts two independently deployed applications: the graph-derived attack-path UI (`tpt-graph`) and the private Query workspace (`tpt-query-workspace`). |
 | `appsec-notifiers` | appsec | Deliver a given message to a team channel. Scheduled Naisjobs today; a stateless delivery API for Team notifications is planned (ADR-0008). |
 | `tpt` (this repo) | tpt | IaC, docs, local dev stack, schemas, test data, agent tooling |
@@ -131,12 +133,36 @@ they run in-process (see **Sync**).
 The data collector never writes to PostgreSQL — it sends callbacks; the backend stores. The backend
 is the single reader/writer of its own PostgreSQL.
 
-Repository identities stay owner-qualified across this seam. The backend accepts both the
+Repository identities are intended to stay owner-qualified across this seam. The backend accepts both the
 current and legacy check-callback identity fields and normalizes legacy bare names; existing
-records have been migrated, retaining the newest data when identities collide. The data
-collector also preserves the owner in Whodis ownership lookups and matches the Graph's
-qualified repository property. Those external contracts must be compatible; the collector's
-code alone does not establish that the producers have been updated.
+records have been migrated, retaining the newest data when identities collide. The collector's
+webhook path still passes bare repository names to Whodis and in check callbacks; see the
+Whodis integration below rather than assuming all paths preserve the owner.
+
+## Whodis ownership resolution
+
+[Whodis](https://github.com/navikt/whodis) owns ownership resolution, aggregating GitHub,
+Nais Console, and Teamkatalogen data. Its capability includes resolving ownership for repositories
+and Workloads; the current TPT integration uses repository and Team lookups:
+
+- The data collector resolves each requested Team to its repositories before collecting GitHub
+  vulnerability alerts.
+- When handling GitHub push webhooks, the data collector resolves the repository's owning Teams
+  and includes them with check results sent to the backend.
+
+This is delegation to Whodis's capability, not a second ownership implementation in the data
+collector (ADR-0004). The backend still owns token-derived user context (ADR-0002) and stores the
+collected results; Whodis does not replace either responsibility.
+
+Whodis supports owner-qualified repository identities and returns owner-qualified repositories
+for Team lookups. The reviewed collector webhook path still uses Whodis's deprecated bare-name
+route, which resolves in `navikt`. Owner-qualified lookups are the intended contract, not yet
+consistent across all collector paths. Endpoint details and resolution rules live in the
+[Whodis README](https://github.com/navikt/whodis#endpoints) and the
+[collector client](https://github.com/navikt/tpt-data-collector/blob/main/src/main/kotlin/no/nav/whodis/Whodis.kt).
+
+Whodis is part of the production stack but is not currently included in this repository's local
+Docker Compose rig.
 
 ## The refresh choreography (notify-then-fetch)
 
@@ -257,7 +283,7 @@ the Nais Console API. Texas is used for OBO exchange and token introspection, no
 
 ### One capability per service (ADR-0004)
 
-Each TPT service owns exactly one named capability. New functionality belongs in an existing service only if it falls squarely within that service's capability; otherwise it goes in a new service. "Concern" is capability-shaped, not integration-shaped — the data collector's concern is *findings collection*, not "GitHub"; it may add new integrations without splitting. The backend is the permanent aggregation hub; specialised services do not call each other.
+Each TPT service owns exactly one named capability. New functionality belongs in an existing service only if it falls squarely within that service's capability; otherwise it goes in a new service. "Concern" is capability-shaped, not integration-shaped — the data collector's concern is *findings collection*, not "GitHub"; it may add new integrations without splitting. The backend is the permanent aggregation hub. Services may delegate to each other's capabilities through explicit API contracts, such as the data collector calling Whodis for ownership resolution; they must not duplicate those capabilities or access another service's internal storage.
 
 Placement rule: name what you're building in one sentence. If that sentence matches an existing service's capability, put it there. If it introduces an "and", or no existing service covers it, create a new service.
 
