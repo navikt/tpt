@@ -161,8 +161,10 @@ consistent across all collector paths. Endpoint details and resolution rules liv
 [Whodis README](https://github.com/navikt/whodis#endpoints) and the
 [collector client](https://github.com/navikt/tpt-data-collector/blob/main/src/main/kotlin/no/nav/whodis/Whodis.kt).
 
-Whodis is part of the production stack but is not currently included in this repository's local
-Docker Compose rig.
+Whodis also runs from source in this repository's local Docker Compose rig. The collector calls
+that instance; Whodis calls WireMock for GitHub, Nais Console, and Teamkatalogen. Generated ownership
+fixtures use the same Teams and repository identities as the user-vulnerability scenarios. No
+production ownership credentials are required.
 
 ## The refresh choreography (notify-then-fetch)
 

@@ -183,7 +183,7 @@ run_mode_b() {
   fi
 
   # Check sibling repos exist (needed for build contexts)
-  for repo in tpt-backend tpt-frontend tpt-data-collector; do
+  for repo in tpt-backend tpt-frontend tpt-data-collector whodis; do
     local dir
     dir="$(cd "$REPO_ROOT/../$repo" 2>/dev/null && pwd)" || true
     if [[ -z "$dir" ]] || [[ ! -d "$dir" ]]; then
@@ -264,6 +264,7 @@ run_mode_b() {
   echo "  Mock IdP:                       http://localhost:8888"
   echo "  Mock IdP debugger:              http://localhost:8888/azuread/debugger"
   echo "  Neo4j browser:                  http://localhost:7474"
+  echo "  Whodis:                         http://localhost:8082"
   echo ""
   echo "Login: visit http://localhost:3000 — enter any username on the mock login page."
   echo ""

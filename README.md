@@ -43,8 +43,8 @@ and presents a risk-scored, actionable view per team.
 | [navikt/tpt-graph](https://github.com/navikt/tpt-graph) | Graph service (team appsec) — reads the Cartography/Neo4j graph over Bolt and serves a read-only attack-path web UI. Candidate graph datasource for TPT (research in progress). |
 | [navikt/tpt](https://github.com/navikt/tpt) | **This repo** — test rig, shared knowledge & coordination hub (docs, ADRs, schemas, test data) |
 
-Whodis is part of the production stack but is not currently included in the local Docker Compose
-rig. See [CONTEXT.md](CONTEXT.md#whodis-ownership-resolution) for its integration and capability boundary.
+Whodis also runs from source in the local Docker Compose rig, with its upstreams served by
+WireMock. See [CONTEXT.md](CONTEXT.md#whodis-ownership-resolution) for its integration and capability boundary.
 
 ## What lives here
 
@@ -93,20 +93,22 @@ fnox reads this from your keychain at runtime — no `.env` files needed.
 
 ### 3. Clone sibling repositories
 
-The bootstrap script expects all three sibling repos next to this one:
+The bootstrap script expects these four sibling repos next to this one for Mode B:
 
 ```
 ~/dev/
 ├── tpt/                  # this repo
 ├── tpt-backend/
 ├── tpt-frontend/
-└── tpt-data-collector/
+├── tpt-data-collector/
+└── whodis/
 ```
 
 ```bash
 git clone git@github.com:navikt/tpt-backend.git
 git clone git@github.com:navikt/tpt-frontend.git
 git clone git@github.com:navikt/tpt-data-collector.git
+git clone git@github.com:navikt/whodis.git
 ```
 
 ### 4. Generate WireMock stubs

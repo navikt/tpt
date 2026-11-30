@@ -34,7 +34,7 @@ check_node_version() {
 # one .json stub file beyond .gitkeep). Returns 1 otherwise.
 wiremock_stubs_present() {
   local mappings_dir="$1"
-  for subdir in nais gcve teamkatalogen; do
+  for subdir in nais gcve teamkatalogen ownership; do
     local count
     count=$(find "$mappings_dir/$subdir" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
     if [[ "$count" -eq 0 ]]; then

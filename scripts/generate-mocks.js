@@ -11,7 +11,7 @@
  *
  * All builder logic lives in this file. Nothing is exported except the public
  * interface: generateStubs, generateTeamSlugs, buildUserVulnsPayload,
- * buildTeamMembershipsPayload, and teamkatalogenMembershipStub (for tests).
+ * buildTeamMembershipsPayload, teamkatalogenMembershipStub, and ownershipStubs (for tests).
  *
  * Usage (CLI):
  *   node scripts/generate-mocks.js [--config mocks/mock-config.yaml]
@@ -20,7 +20,7 @@
  */
 
 import { execSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import yaml from 'js-yaml'
@@ -812,17 +812,87 @@ export function generateTeamSlugs(n) {
   })
 }
 
+export function ownershipStubs(teams) {
+  const stubs = {}
+  function add(name, request, jsonBody, priority = 1) {
+    stubs[`${name}.json`] = {
+      priority,
+      request,
+      response: { status: 200, headers: { 'Content-Type': 'application/json' }, jsonBody },
+    }
+  }
+  add('github-root', { method: 'GET', urlPath: '/ownership/github' }, {})
+  add('github-token', {
+    method: 'POST', urlPathPattern: '/ownership/github/app/installations/[^/]+/access_tokens',
+  }, { token: 'local-whodis-token', expires_at: '2099-01-01T00:00:00Z' })
+  add('github-users', {
+    method: 'POST', urlPath: '/ownership/github/graphql',
+    bodyPatterns: [{ contains: 'samlIdentityProvider' }],
+  }, {
+    data: { organization: { samlIdentityProvider: { externalIdentities: {
+      pageInfo: pageInfo(),
+      edges: [{ node: {
+        user: { login: 'local-developer' },
+        samlIdentity: { emails: [{ value: 'local-developer@example.test' }] },
+      } }],
+    } } } },
+  })
+  add('github-admins', {
+    method: 'GET', urlPath: '/ownership/github/orgs/navikt/members',
+    queryParameters: { role: { equalTo: 'admin' } },
+  }, [{ login: 'local-admin' }])
+
+  const repositoryTeams = new Map()
+  for (const { slug, repositories } of teams) {
+    add(`nais-${slug}`, {
+      method: 'POST', urlPath: '/ownership/nais/query',
+      bodyPatterns: [{ matchesJsonPath: { expression: '$.query', contains: `team(slug:"${slug}")` } }],
+    }, { data: { team: {
+      slug, slackChannel: `#${slug}`, purpose: 'Local ownership fixture',
+      members: { nodes: [] },
+      repositories: { nodes: repositories.map(name => ({ name })), pageInfo: pageInfo() },
+    } } })
+    for (let page = 1; page <= Math.floor(repositories.length / 100) + 1; page++) {
+      add(`github-repositories-${slug}-${page}`, {
+        method: 'GET', urlPath: `/ownership/github/orgs/navikt/teams/${slug}/repos`,
+        queryParameters: { per_page: { equalTo: '100' }, page: { equalTo: String(page) } },
+      }, repositories.slice((page - 1) * 100, page * 100).map(full_name => ({ full_name })))
+    }
+    for (const repository of repositories) {
+      if (!repositoryTeams.has(repository)) repositoryTeams.set(repository, [])
+      repositoryTeams.get(repository).push({ slug, permission: 'admin' })
+    }
+  }
+  let index = 0
+  for (const [repository, owners] of repositoryTeams) {
+    add(`github-owners-${++index}`, {
+      method: 'GET', urlPath: `/ownership/github/repos/${repository}/teams`,
+    }, owners)
+  }
+  add('nais-repository-owners', {
+    method: 'POST', urlPath: '/ownership/nais/query',
+    bodyPatterns: [{ matchesJsonPath: { expression: '$.query', contains: 'teams(first:' } }],
+  }, { data: { teams: {
+    pageInfo: pageInfo(),
+    nodes: teams.map(({ slug, repositories }) => ({
+      slug, repositories: { nodes: repositories.map(name => ({ name })), pageInfo: pageInfo() },
+    })),
+  } } })
+  add('nais-unknown-team', { method: 'POST', urlPath: '/ownership/nais/query' }, { data: { team: null } }, 10)
+  add('github-unknown-team', {
+    method: 'GET', urlPathPattern: '/ownership/github/orgs/navikt/teams/[^/]+/repos',
+  }, [], 10)
+  return stubs
+}
+
 /**
- * generateStubs(config) — the single deep interface.
- *
- * Writes WireMock stubs to local-dev/wiremock/mappings/ and
- * test-data/mock/ artifacts for Mode A.
- *
- * @param {object} config   - parsed mock-config.yaml
+ * Writes WireMock stubs and Mode A test-data artifacts.
+ * @param {object} config - parsed mock-config.yaml
  * @param {object} [opts]
- * @param {string} [opts.mappingsDir]  - override WireMock mappings dir
- * @param {string} [opts.schemasDir]   - override schemas dir
- * @param {string} [opts.testDataDir]  - override test-data/mock dir
+ * @param {string} [opts.mappingsDir] - override WireMock mappings dir
+ * @param {string} [opts.schemasDir] - override schemas dir
+ * @param {string} [opts.testDataDir] - override test-data/mock dir
+ * @param {string} [opts.schemaSDL] - supplied schema for offline tests; fetched live by default
  */
 export function generateStubs(config, opts = {}) {
   const MAPPINGS_DIR = opts.mappingsDir ?? resolve(ROOT, 'local-dev/wiremock/mappings')
@@ -830,13 +900,14 @@ export function generateStubs(config, opts = {}) {
   const TEST_DATA_DIR = opts.testDataDir ?? resolve(ROOT, 'test-data/mock')
 
   // ── Schema fetch + validation ──────────────────────────────────────────────
-  const schemaSDL = fetchNaisSchema()
+  const schemaSDL = opts.schemaSDL ?? fetchNaisSchema()
   writeFileSync(resolve(SCHEMAS_DIR, 'nais-api.graphql'), schemaSDL)
   console.log('  Schema written to schemas/nais-api.graphql')
   validateSchema(schemaSDL)
 
   // ── Shared team slug set ───────────────────────────────────────────────────
   const teamSlugs = generateTeamSlugs(config.nais.teams)
+  const teamRepositories = new Map(teamSlugs.map(slug => [slug, new Set()]))
 
   // ── Stub writer ────────────────────────────────────────────────────────────
   let stubCount = 0
@@ -853,6 +924,7 @@ export function generateStubs(config, opts = {}) {
   const NAIS_DIR = resolve(MAPPINGS_DIR, 'nais')
   const GCVE_DIR = resolve(MAPPINGS_DIR, 'gcve')
   const TK_DIR   = resolve(MAPPINGS_DIR, 'teamkatalogen')
+  const OWNERSHIP_DIR = resolve(MAPPINGS_DIR, 'ownership')
 
   // ── Nais stubs ─────────────────────────────────────────────────────────────
   console.log('\nGenerating Nais stubs...')
@@ -862,12 +934,20 @@ export function generateStubs(config, opts = {}) {
     ['JobVulnerabilitiesForUser',         'nais-job-vulns-for-user'],
   ]) {
     for (let v = 1; v <= variations; v++) {
+      const payload = buildUserVulnsPayload(config, teamSlugs)
+      for (const { team } of payload.data.user.teams.nodes) {
+        for (const workload of [...team.applications.nodes, ...team.jobs.nodes]) {
+          for (const deployment of workload.deployments.nodes) {
+            teamRepositories.get(team.slug).add(deployment.repository)
+          }
+        }
+      }
       write(NAIS_DIR, `${scenarioName.replace('nais-', '')}-${v}.json`, naisStub({
         scenarioName,
         variation: v,
         states: naisStates,
         operationName: opName,
-        responseBody: buildUserVulnsPayload(config, teamSlugs),
+        responseBody: payload,
       }))
     }
   }
@@ -925,6 +1005,18 @@ export function generateStubs(config, opts = {}) {
 
   console.log(`  Written 3 Teamkatalogen stubs`)
 
+  const ownership = ownershipStubs(
+    [...teamRepositories].map(([slug, repositories]) => ({ slug, repositories: [...repositories] }))
+  )
+  mkdirSync(OWNERSHIP_DIR, { recursive: true })
+  for (const filename of readdirSync(OWNERSHIP_DIR)) {
+    if (filename.endsWith('.json')) unlinkSync(resolve(OWNERSHIP_DIR, filename))
+  }
+  for (const [filename, stub] of Object.entries(ownership)) {
+    write(OWNERSHIP_DIR, filename, stub)
+  }
+  console.log(`  Written ${Object.keys(ownership).length} Whodis upstream stubs`)
+
   // ── Mode A test-data artifacts ─────────────────────────────────────────────
   console.log('Generating test-data/mock/ artifacts (Mode A)...')
 
@@ -946,6 +1038,7 @@ Done. ${stubCount} stubs written to local-dev/wiremock/mappings/
   nais/          ${variations * 4 + 2} stubs (${variations} scenario variations × 4 operations + 2 static)
   gcve/          ${config.gcve.variations + 2} stubs (${config.gcve.variations} CVE variations + list + 404)
   teamkatalogen/ 3 stubs (membership, by-product-area, by-cluster)
+  ownership/    ${Object.keys(ownership).length} stubs (Whodis GitHub and Nais upstreams)
 
 test-data/mock/ artifacts regenerated (Mode A):
   mock-vulnerabilities.json
